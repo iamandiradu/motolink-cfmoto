@@ -44,6 +44,20 @@
     "typecheck": "tsc --noEmit",
     "test:dash-sim": "node tools/dash-sim/test.mjs"
   },
+  "overrides": {
+    "cross-spawn": "^7.1.1",
+    "node-forge": "^1.4.4",
+    "terser": "^5.51.3",
+    "@react-native/dev-middleware": {
+      "open": "^11.0.0"
+    },
+    "@expo/fingerprint": {
+      "minimatch": "^11.0.8"
+    },
+    "glob@^13": {
+      "minimatch": "^11.0.8"
+    }
+  },
   "private": true,
   "jest": {
     "preset": "jest-expo",
