@@ -366,7 +366,7 @@ function runComfort(): void {
     now: Date.now(),
   });
   for (const event of events) {
-    if (event.speak && comfort.voice) say(event.alert.spoken);
+    if (event.speak && comfort.voice && (event.alert.id !== 'battery' || comfort.batteryVoice)) say(event.alert.spoken);
   }
   const top = pickStripAlert(alertTracker.active);
   if ((top?.id ?? null) !== (state.alert?.id ?? null) || top?.severity !== state.alert?.severity) {

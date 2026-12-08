@@ -614,6 +614,7 @@ export const en = {
     sinceRefuel: 'Since refuel',
     refuelled: 'I just refuelled',
     lowBattery: 'Low phone battery',
+    batteryVoice: 'Spoken battery warning',
     voiceTitle: 'Voice',
     voiceBody: 'Alerts are spoken through your headset.',
     testVoice: 'Test voice',

@@ -380,15 +380,19 @@ function TestPattern() {
   );
 }
 
+/** Amber below 30 % (the warning), red below 20 % (urgent), like the phone's own icon. */
+const BATTERY_WARN = '#ffb020';
+const BATTERY_URGENT = '#ff3b30';
+
 /** Low phone battery: a small battery glyph and percent in the top-right corner. */
 function BatteryBadge({ level, urgent, palette }: { level: number | null; urgent: boolean; palette: Palette }) {
   const pct = level === null ? null : Math.round(Math.max(0, Math.min(1, level)) * 100);
-  const color = urgent ? palette.warn : palette.text;
+  const color = urgent ? BATTERY_URGENT : BATTERY_WARN;
   return (
     <View pointerEvents="none" style={[styles.batteryBadge, { backgroundColor: palette.panel }]}>
-      {pct !== null ? <Text style={[styles.batteryText, { color }]}>{pct}%</Text> : null}
+      {pct !== null ? <Text style={[styles.batteryText, { color: palette.text }]}>{pct}%</Text> : null}
       <View style={[styles.batteryBody, { borderColor: color }]}>
-        <View style={[styles.batteryFill, { backgroundColor: palette.warn, width: `${Math.max(8, pct ?? 0)}%` }]} />
+        <View style={[styles.batteryFill, { backgroundColor: color, width: `${Math.max(8, pct ?? 0)}%` }]} />
       </View>
       <View style={[styles.batteryNub, { backgroundColor: color }]} />
     </View>

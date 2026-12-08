@@ -610,6 +610,7 @@ export const it: Strings = {
     sinceRefuel: 'Dal rifornimento',
     refuelled: 'Ho appena fatto benzina',
     lowBattery: 'Batteria del telefono scarica',
+    batteryVoice: 'Avviso batteria a voce',
     voiceTitle: 'Voce',
     voiceBody: 'Gli avvisi vengono letti nel tuo interfono.',
     testVoice: 'Prova la voce',

@@ -610,6 +610,7 @@ export const ro: Strings = {
     sinceRefuel: 'De la alimentare',
     refuelled: 'Tocmai am alimentat',
     lowBattery: 'Baterie descărcată la telefon',
+    batteryVoice: 'Avertizare vocală baterie',
     voiceTitle: 'Voce',
     voiceBody: 'Alertele se aud în cască.',
     testVoice: 'Testează vocea',

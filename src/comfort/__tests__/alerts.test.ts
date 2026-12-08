@@ -86,17 +86,18 @@ describe('evaluateAlerts', () => {
     const bat = (batteryLevel: number | null, charging = false, previous: AlertId[] = []) =>
       find(evaluateAlerts(input({ batteryLevel, charging, previous })), 'battery');
 
-    it('warns at the threshold when not charging, urgent at 10 %', () => {
-      expect(bat(0.21)).toBeUndefined();
-      expect(bat(0.2)).toMatchObject({ severity: 'warn', short: 'Phone battery 20%', dashFlash: false });
-      expect(bat(0.1)).toMatchObject({ severity: 'urgent', dashFlash: true });
+    it('warns at the threshold when not charging, urgent below 20 %', () => {
+      expect(bat(0.31)).toBeUndefined();
+      expect(bat(0.3)).toMatchObject({ severity: 'warn', short: 'Phone battery 30%', dashFlash: false });
+      expect(bat(0.2)).toMatchObject({ severity: 'warn' });
+      expect(bat(0.19)).toMatchObject({ severity: 'urgent', dashFlash: true });
       expect(bat(0.05, true)).toBeUndefined();
       expect(bat(null)).toBeUndefined();
     });
 
     it('clears a little above the threshold so it does not flicker', () => {
-      expect(bat(0.22, false, ['battery'])).toBeDefined();
-      expect(bat(0.23, false, ['battery'])).toBeUndefined();
+      expect(bat(0.32, false, ['battery'])).toBeDefined();
+      expect(bat(0.33, false, ['battery'])).toBeUndefined();
     });
 
     it('is off when the rider turned it off', () => {
@@ -275,5 +276,11 @@ describe('normalizeComfortSettings', () => {
       lowBatteryPercent: null,
       voice: false,
     });
+  });
+
+  it('moves the old 20 % default to 30 % and keeps other values', () => {
+    expect(normalizeComfortSettings({ lowBatteryPercent: 20 }).lowBatteryPercent).toBe(30);
+    expect(normalizeComfortSettings({ lowBatteryPercent: 25 }).lowBatteryPercent).toBe(25);
+    expect(normalizeComfortSettings({ batteryVoice: false }).batteryVoice).toBe(false);
   });
 });

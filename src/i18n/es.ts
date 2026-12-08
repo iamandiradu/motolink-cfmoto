@@ -609,6 +609,7 @@ export const es: Strings = {
     sinceRefuel: 'Desde el repostaje',
     refuelled: 'Acabo de repostar',
     lowBattery: 'Batería del móvil baja',
+    batteryVoice: 'Aviso de batería por voz',
     voiceTitle: 'Voz',
     voiceBody: 'Los avisos se oyen por tu intercomunicador.',
     testVoice: 'Probar la voz',

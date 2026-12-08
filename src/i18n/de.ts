@@ -610,6 +610,7 @@ export const de: Strings = {
     sinceRefuel: 'Seit dem Tanken',
     refuelled: 'Gerade getankt',
     lowBattery: 'Handyakku schwach',
+    batteryVoice: 'Akkuwarnung ansagen',
     voiceTitle: 'Sprachansagen',
     voiceBody: 'Warnungen werden über dein Headset angesagt.',
     testVoice: 'Ansage testen',
