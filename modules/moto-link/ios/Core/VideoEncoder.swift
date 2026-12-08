@@ -20,12 +20,30 @@ final class VideoEncoder {
   private let stateLock = NSLock()
   private var forceKeyframe = true
   private var frameIndex: Int64 = 0
+  /// iOS can invalidate the hardware session while the app is in the
+  /// background. Set then; the next frame after a short wait builds a new one.
+  private var sessionLost = false
+  private var lastRebuild: CFAbsoluteTime = 0
+  private var counts = Counts()
+
+  /// Encoder results, for the lock-screen probe.
+  struct Counts: Equatable {
+    var submitted = 0
+    var encoded = 0
+    var failed = 0
+    var rebuilt = 0
+    var lastError: OSStatus = 0
+  }
 
   /// `output` receives one Annex-B access unit and whether it is a keyframe.
   init(config: Config, output: @escaping (Data, Bool) -> Void) throws {
     self.config = config
     self.output = output
 
+    session = try VideoEncoder.makeSession(config)
+  }
+
+  private static func makeSession(_ config: Config) throws -> VTCompressionSession {
     var created: VTCompressionSession?
     let status = VTCompressionSessionCreate(
       allocator: kCFAllocatorDefault,
@@ -42,7 +60,6 @@ final class VideoEncoder {
     guard status == noErr, let session = created else {
       throw NSError(domain: "MotoLink.VideoEncoder", code: Int(status))
     }
-    self.session = session
 
     let properties: [CFString: Any] = [
       kVTCompressionPropertyKey_RealTime: true,
@@ -58,6 +75,36 @@ final class VideoEncoder {
       VTSessionSetProperty(session, key: key, value: value as CFTypeRef)
     }
     VTCompressionSessionPrepareToEncodeFrames(session)
+    return session
+  }
+
+  func snapshot() -> Counts {
+    stateLock.lock()
+    defer { stateLock.unlock() }
+    return counts
+  }
+
+  /// Caller holds `stateLock`. Rebuilds a session iOS invalidated, at most every 2 s.
+  private func rebuildIfLost() {
+    guard sessionLost else { return }
+    let now = CFAbsoluteTimeGetCurrent()
+    guard now - lastRebuild >= 2 else { return }
+    lastRebuild = now
+    guard let fresh = try? VideoEncoder.makeSession(config) else { return }
+    if let old = session { VTCompressionSessionInvalidate(old) }
+    session = fresh
+    sessionLost = false
+    forceKeyframe = true
+    counts.rebuilt += 1
+  }
+
+  private func failed(_ status: OSStatus) {
+    stateLock.lock()
+    counts.failed += 1
+    counts.lastError = status
+    // -12903 kVTInvalidSessionErr: the session is gone, typically after the app left the screen.
+    if status == kVTInvalidSessionErr { sessionLost = true }
+    stateLock.unlock()
   }
 
   deinit {
@@ -100,10 +147,12 @@ final class VideoEncoder {
 
   func encode(_ pixelBuffer: CVPixelBuffer) {
     stateLock.lock()
-    guard let session else {
+    if session != nil { rebuildIfLost() }
+    guard let session, !sessionLost else {
       stateLock.unlock()
       return
     }
+    counts.submitted += 1
     let keyframe = forceKeyframe
     forceKeyframe = false
     let index = frameIndex
@@ -114,7 +163,7 @@ final class VideoEncoder {
     let frameProperties: CFDictionary? =
       keyframe ? [kVTEncodeFrameOptionKey_ForceKeyFrame: true] as CFDictionary : nil
 
-    VTCompressionSessionEncodeFrame(
+    let status = VTCompressionSessionEncodeFrame(
       session,
       imageBuffer: pixelBuffer,
       presentationTimeStamp: time,
@@ -122,10 +171,18 @@ final class VideoEncoder {
       frameProperties: frameProperties,
       infoFlagsOut: nil
     ) { [weak self] status, _, sampleBuffer in
-      guard status == noErr, let sampleBuffer, let self else { return }
+      guard let self else { return }
+      guard status == noErr, let sampleBuffer else {
+        if status != noErr { self.failed(status) }
+        return
+      }
       guard let unit = AnnexB.accessUnit(from: sampleBuffer) else { return }
+      self.stateLock.lock()
+      self.counts.encoded += 1
+      self.stateLock.unlock()
       self.output(unit.data, unit.isKeyframe)
     }
+    if status != noErr { failed(status) }
   }
 }
 

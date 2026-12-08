@@ -11,6 +11,7 @@ import Foundation
 ///   app -> extension   view      [4][zoom][trimTop][trimBottom][trimLeft][trimRight][fit], each u32
 ///   app -> extension   strip     [5][enabled u8][edge u8][height u32][background rgb][text rgb][accent rgb]
 ///                                [len u8][left utf8][len u8][center utf8][len u8][right utf8]
+///   app -> extension   lab       [6][flags u8, bit0 = draw a card when the screen goes quiet]
 ///   extension -> app   frame     [3][flags u8, bit0 = keyframe][length u32][Annex-B access unit]
 ///
 /// All integers little-endian. Colours are three u8. Strip texts are at most
@@ -119,6 +120,10 @@ enum MirrorWire {
     case strip(Strip)
     case keyframe
     case frame(data: Data, isKeyframe: Bool)
+    /// Test switches. fillWhenQuiet: when the screen stops sending frames
+    /// (phone locked), draw a card from the strip texts instead of repeating
+    /// the last picture.
+    case lab(fillWhenQuiet: Bool)
   }
 
   private static let typeConfig: UInt8 = 1
@@ -126,6 +131,7 @@ enum MirrorWire {
   private static let typeFrame: UInt8 = 3
   private static let typeView: UInt8 = 4
   private static let typeStrip: UInt8 = 5
+  private static let typeLab: UInt8 = 6
   /// Type, enabled, edge, height and three colours: everything before the texts.
   private static let stripFixed = 16
   /// Refuse absurd lengths so a corrupt stream cannot exhaust memory.
@@ -162,6 +168,9 @@ enum MirrorWire {
       }
     case .keyframe:
       out.append(typeKeyframe)
+    case .lab(let fillWhenQuiet):
+      out.append(typeLab)
+      out.append(fillWhenQuiet ? 1 : 0)
     case .frame(let data, let isKeyframe):
       out.reserveCapacity(data.count + 6)
       out.append(typeFrame)
@@ -264,6 +273,10 @@ enum MirrorWire {
                 fit: View.Fit(rawValue: UInt32(u32(base + 20))) ?? .auto
               ).sanitized))
           offset += 25
+        case MirrorWire.typeLab:
+          guard buffer.count - offset >= 2 else { break parse }
+          messages.append(.lab(fillWhenQuiet: buffer[offset + 1] & 1 == 1))
+          offset += 2
         case MirrorWire.typeStrip:
           guard let parsed = parseStrip(at: offset) else { break parse }
           messages.append(.strip(parsed.0))

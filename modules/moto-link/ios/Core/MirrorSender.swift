@@ -32,6 +32,11 @@ final class MirrorSender {
   private var view = MirrorWire.View()
   private var strip = MirrorWire.Strip()
   private var lastEncodeAt: CFAbsoluteTime = 0
+  /// Last time ReplayKit handed over a screen frame.
+  private var lastSampleAt: CFAbsoluteTime = 0
+  /// Lab switch: draw a card when the screen goes quiet (phone locked).
+  private var fillWhenQuiet = false
+  private var filledFrames = 0
   private var minInterval: CFAbsoluteTime = 1.0 / 20.0
   private var failures = 0
   private var stopped = false
@@ -86,6 +91,7 @@ final class MirrorSender {
     defer { lock.unlock() }
     guard let encoder else { return }
     let now = CFAbsoluteTimeGetCurrent()
+    lastSampleAt = now
     guard now - lastEncodeAt >= minInterval else { return }
     guard let rendered = render(pixelBuffer, orientation: orientation, config: encoder.config, encoder: encoder)
     else { return }
@@ -97,16 +103,43 @@ final class MirrorSender {
     encoder.encode(rendered.composed)
   }
 
+  /// With the lab switch on and no screen frame for this long, a card is drawn instead.
+  private static let quietAfter: CFAbsoluteTime = 1.5
+
   private func repeatIfQuiet() {
     lock.lock()
     defer { lock.unlock() }
-    guard let encoder, let lastScaled else { return }
     let now = CFAbsoluteTimeGetCurrent()
+    if fillWhenQuiet, let encoder, lastSampleAt > 0, now - lastSampleAt >= MirrorSender.quietAfter {
+      fillCard(encoder: encoder, quietFor: now - lastSampleAt, now: now)
+      return
+    }
+    guard let encoder, let lastScaled else { return }
     let wait = redrawPending ? minInterval : MirrorSender.repeatAfter
     guard now - lastEncodeAt >= wait else { return }
     lastEncodeAt = now
     redrawPending = false
     encoder.encode(lastScaled)
+  }
+
+  /// Draws the strip texts large, with a clock and counters, so a locked phone
+  /// still shows navigation text on the dash. Caller holds `lock`.
+  private func fillCard(encoder: VideoEncoder, quietFor: CFAbsoluteTime, now: CFAbsoluteTime) {
+    // About 4 frames a second is plenty for text and well inside the dash's 9 s timeout.
+    guard now - lastEncodeAt >= 0.25, let buffer = encoder.makePixelBuffer() else { return }
+    filledFrames += 1
+    let card = DashCard(
+      arrow: nil,
+      big: strip.left,
+      line1: strip.center,
+      line2: strip.right,
+      footer: "EXT · screen quiet \(Int(quietFor)) s · card \(filledFrames)",
+      accent: UInt32(strip.accent.red) << 16 | UInt32(strip.accent.green) << 8 | UInt32(strip.accent.blue),
+      probe: true
+    )
+    guard CardRenderer.render(card, clock: CardRenderer.clock(), buffer: buffer) else { return }
+    lastEncodeAt = now
+    encoder.encode(buffer)
   }
 
   /// Rotates the frame upright, cuts the trimmed edges, then places it on the
@@ -429,6 +462,10 @@ final class MirrorSender {
     case .keyframe:
       lock.lock()
       encoder?.requestKeyframe()
+      lock.unlock()
+    case .lab(let fill):
+      lock.lock()
+      fillWhenQuiet = fill
       lock.unlock()
     case .frame:
       break

@@ -15,6 +15,7 @@ final class MirrorReceiver {
   private var config: MirrorWire.Config?
   private var view = MirrorWire.View()
   private var strip = MirrorWire.Strip()
+  private var fillWhenQuiet = false
 
   func start() {
     queue.async {
@@ -69,6 +70,14 @@ final class MirrorReceiver {
     }
   }
 
+  /// Lab switch: the extension draws a card from the strip texts when the screen goes quiet.
+  func setLab(fillWhenQuiet: Bool) {
+    queue.async {
+      self.fillWhenQuiet = fillWhenQuiet
+      self.send(.lab(fillWhenQuiet: fillWhenQuiet))
+    }
+  }
+
   func requestKeyframe() {
     queue.async {
       self.send(.keyframe)
@@ -91,6 +100,7 @@ final class MirrorReceiver {
       case .ready:
         self.send(.view(self.view))
         self.send(.strip(self.strip))
+        self.send(.lab(fillWhenQuiet: self.fillWhenQuiet))
         if let config = self.config { self.send(.config(config)) }
         self.onConnected?()
         self.read(incoming)
