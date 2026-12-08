@@ -14,9 +14,22 @@ public class MotoLinkModule: Module {
     self?.forward(event)
   }
   private lazy var capturer = FrameCapturer(frames: frames)
+  /// Drawn card (probe, turn card) that replaces the React Native picture.
+  private lazy var cards = CardSource(frames: frames)
+  /// Main thread only.
+  private var cardActive = false
+  private var mirrorFramesIn = 0
   private lazy var buttons = ButtonBridge { [weak self] payload in
     self?.sendEvent("onButton", payload)
   }
+  private lazy var location: RideLocation = {
+    let location = RideLocation()
+    location.onFix = { [weak self] fix in self?.sendEvent("onLocation", fix) }
+    location.onStatus = { [weak self] message in self?.sendEvent("onLog", ["message": message]) }
+    return location
+  }()
+  private var activeObserver: NSObjectProtocol?
+  private let navigation = NavigationService()
   private var encoder: VideoEncoder?
   private var identity: RsaIdentity?
   private var statsTimer: Timer?
@@ -34,7 +47,7 @@ public class MotoLinkModule: Module {
   public func definition() -> ModuleDefinition {
     Name("MotoLink")
 
-    Events("onConnectionOpen", "onConnectionData", "onConnectionClose", "onVideoStats", "onButton", "onLog", "onMirrorState", "onAudioRoute")
+    Events("onConnectionOpen", "onConnectionData", "onConnectionClose", "onVideoStats", "onButton", "onLog", "onMirrorState", "onAudioRoute", "onLocation")
 
     OnCreate {
       self.frames.onNeedKeyframe = { [weak self] in
@@ -47,7 +60,11 @@ public class MotoLinkModule: Module {
         }
       }
       self.mirror.onFrame = { [weak self] data, isKeyframe in
-        self?.frames.push(data, isKeyframe: isKeyframe)
+        guard let self else { return }
+        self.mirrorLock.lock()
+        self.mirrorFramesIn += 1
+        self.mirrorLock.unlock()
+        self.frames.push(data, isKeyframe: isKeyframe)
       }
       self.mirror.onConnected = { [weak self] in
         self?.setMirroring(true)
@@ -64,6 +81,14 @@ public class MotoLinkModule: Module {
       ) { [weak self] _ in
         self?.sendEvent("onAudioRoute", ["outputs": MotoLinkModule.bluetoothOutputs()])
       }
+      // A GPS start that came while the app was in the background waits for this.
+      self.activeObserver = NotificationCenter.default.addObserver(
+        forName: UIApplication.didBecomeActiveNotification,
+        object: nil,
+        queue: .main
+      ) { [weak self] _ in
+        self?.location.appBecameActive()
+      }
     }
 
     OnDestroy {
@@ -74,6 +99,10 @@ public class MotoLinkModule: Module {
       if let observer = self.routeObserver {
         NotificationCenter.default.removeObserver(observer)
       }
+      if let observer = self.activeObserver {
+        NotificationCenter.default.removeObserver(observer)
+      }
+      DispatchQueue.main.async { self.location.stop() }
     }
 
     // MARK: Network
@@ -182,8 +211,10 @@ public class MotoLinkModule: Module {
       }
       self.encoder = encoder
       self.frames.reset()
+      self.cards.setEncoder(encoder)
       DispatchQueue.main.async {
         self.capturer.start(encoder: encoder)
+        self.capturer.paused = self.isMirroring || self.cardActive
         self.startStats()
       }
     }
@@ -208,6 +239,59 @@ public class MotoLinkModule: Module {
 
     AsyncFunction("reannounceButtons") {
       self.buttons.reannounce()
+    }.runOnQueue(.main)
+
+    // MARK: Lab (lock-screen probe, turn card)
+
+    /// Replaces the dash pages with a drawn card, or goes back with null.
+    Function("setDashCard") { (raw: [String: Any]?) -> Void in
+      DispatchQueue.main.async { self.applyCard(raw) }
+    }
+
+    /// Tells the broadcast extension to draw a card when the screen goes quiet.
+    Function("setMirrorLab") { (fillWhenQuiet: Bool) -> Void in
+      self.mirror.setLab(fillWhenQuiet: fillWhenQuiet)
+    }
+
+    /// Counters for the probe report.
+    Function("getLabStats") { () -> [String: Any] in
+      self.labStats()
+    }
+
+    // MARK: Navigation (MapKit)
+
+    AsyncFunction("searchPlaces") { (query: String, lat: Double?, lon: Double?, promise: Promise) -> Void in
+      self.navigation.search(query: query, latitude: lat, longitude: lon) { result in
+        switch result {
+        case .success(let places): promise.resolve(places)
+        case .failure(let error): promise.reject("ERR_SEARCH", error.localizedDescription)
+        }
+      }
+    }.runOnQueue(.main)
+
+    AsyncFunction("planRoute") { (fromLat: Double, fromLon: Double, toLat: Double, toLon: Double, promise: Promise) -> Void in
+      self.navigation.route(fromLat: fromLat, fromLon: fromLon, toLat: toLat, toLon: toLon) { result in
+        switch result {
+        case .success(let route): promise.resolve(route)
+        case .failure(let error): promise.reject("ERR_ROUTE", error.localizedDescription)
+        }
+      }
+    }.runOnQueue(.main)
+
+    // MARK: Ride GPS
+
+    /// Starts GPS fixes (onLocation). Location permission must already be granted.
+    AsyncFunction("startLocation") {
+      self.location.start()
+    }.runOnQueue(.main)
+
+    AsyncFunction("stopLocation") {
+      self.location.stop()
+    }.runOnQueue(.main)
+
+    /// Keeps GPS running while the phone is locked or another app is in front.
+    AsyncFunction("setBackgroundLocation") { (enabled: Bool) in
+      self.location.setBackground(enabled)
     }.runOnQueue(.main)
 
     // MARK: Bike Bluetooth and notifications
@@ -307,6 +391,52 @@ public class MotoLinkModule: Module {
 
   private var routeObserver: NSObjectProtocol?
 
+  /// Main thread.
+  private func applyCard(_ raw: [String: Any]?) {
+    var card: DashCard?
+    if let raw { card = MotoLinkModule.card(from: raw) }
+    cards.setCard(card)
+    cardActive = card != nil
+    capturer.paused = isMirroring || cardActive
+  }
+
+  private func labStats() -> [String: Any] {
+    let stats = cards.stats()
+    mirrorLock.lock()
+    let mirrorFrames = mirrorFramesIn
+    mirrorLock.unlock()
+    var out: [String: Any] = [:]
+    out["background"] = stats.background
+    out["cardFrames"] = stats.drawn
+    out["submitted"] = stats.encoder.submitted
+    out["encoded"] = stats.encoder.encoded
+    out["failed"] = stats.encoder.failed
+    out["rebuilt"] = stats.encoder.rebuilt
+    out["lastError"] = Int(stats.encoder.lastError)
+    out["mirrorFrames"] = mirrorFrames
+    out["framesSent"] = frames.snapshot().sent
+    return out
+  }
+
+  private static func card(from raw: [String: Any]) -> DashCard {
+    var card = DashCard()
+    let angle = (raw["angle"] as? NSNumber)?.doubleValue ?? 0
+    switch raw["arrow"] as? String {
+    case "turn": card.arrow = .turn(angle)
+    case "uturnLeft": card.arrow = .uturn(left: true)
+    case "uturnRight": card.arrow = .uturn(left: false)
+    case "arrive": card.arrow = .arrive
+    default: card.arrow = nil
+    }
+    card.big = raw["big"] as? String ?? ""
+    card.line1 = raw["line1"] as? String ?? ""
+    card.line2 = raw["line2"] as? String ?? ""
+    card.footer = raw["footer"] as? String ?? ""
+    card.accent = UInt32(clamping: (raw["accent"] as? NSNumber)?.intValue ?? 0xFF3D97)
+    card.probe = raw["probe"] as? Bool ?? false
+    return card
+  }
+
   private static func bluetoothOutputs() -> [String] {
     let bluetooth: Set<AVAudioSession.Port> = [.bluetoothA2DP, .bluetoothHFP, .bluetoothLE]
     return AVAudioSession.sharedInstance().currentRoute.outputs
@@ -322,8 +452,9 @@ public class MotoLinkModule: Module {
     guard changed else { return }
     // Switching source mid-stream: the dash needs a fresh keyframe from the new one.
     frames.reset()
+    cards.setPaused(active)
     DispatchQueue.main.async {
-      self.capturer.paused = active
+      self.capturer.paused = active || self.cardActive
     }
     sendEvent("onMirrorState", ["active": active])
   }
@@ -331,6 +462,7 @@ public class MotoLinkModule: Module {
   private func teardownVideo() {
     let old = encoder
     encoder = nil
+    cards.setEncoder(nil)
     DispatchQueue.main.async {
       self.capturer.stop()
       self.statsTimer?.invalidate()

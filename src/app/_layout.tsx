@@ -50,6 +50,7 @@ function Shell() {
         }}>
         <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
         <Stack.Screen name="scan" options={{ title: t('scan.title'), presentation: 'modal' }} />
+        <Stack.Screen name="navigate" options={{ title: t('nav.title') }} />
       </Stack>
       {/* First run only. Stays mounted under the scan sheet so it sees the bike appear. */}
       {loaded && !onboardingDone ? (

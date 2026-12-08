@@ -11,7 +11,7 @@ Pod::Spec.new do |s|
   s.swift_version  = '5.9'
 
   s.dependency 'ExpoModulesCore'
-  s.frameworks = 'Network', 'NetworkExtension', 'VideoToolbox', 'CoreMedia', 'CoreVideo', 'AVFoundation', 'MediaPlayer', 'Security', 'ActivityKit', 'CoreImage', 'CoreText', 'UserNotifications', 'ReplayKit'
+  s.frameworks = 'Network', 'NetworkExtension', 'VideoToolbox', 'CoreMedia', 'CoreVideo', 'AVFoundation', 'MediaPlayer', 'Security', 'ActivityKit', 'CoreImage', 'CoreText', 'UserNotifications', 'ReplayKit', 'CoreLocation', 'MapKit'
 
   s.pod_target_xcconfig = {
     'DEFINES_MODULE' => 'YES',

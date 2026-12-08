@@ -7,6 +7,7 @@ import {
   MediaParser,
   PORT_CONTROL,
   PORT_MEDIA_CONTROL,
+  PORT_MEDIA_DATA,
   PORT_PROBE,
   encodeControl,
   encodeMedia,
@@ -242,6 +243,30 @@ describe('LinkSession', () => {
     transport.emit({ type: 'open', id: 'm', port: PORT_MEDIA_CONTROL });
     await jest.advanceTimersByTimeAsync(30_000);
     expect(transport.closed).toEqual([]);
+    await session.stop();
+  });
+
+  it('drops the link at once when the dash closes its video channels', async () => {
+    const { transport, session } = setup();
+    session.start(creds);
+    await flush();
+    transport.emit({ type: 'open', id: 'a', port: PORT_CONTROL });
+    transport.emit({ type: 'open', id: 'b', port: PORT_CONTROL });
+    const capture = new Uint8Array(32);
+    view(capture).setInt16(0, 800, true);
+    view(capture).setInt16(2, 386, true);
+    view(capture).setInt32(4, 30, true);
+    transport.emit({ type: 'open', id: 'm', port: PORT_MEDIA_CONTROL });
+    transport.emit({ type: 'data', id: 'm', port: PORT_MEDIA_CONTROL, data: encodeMedia(MediaCmd.CONFIG_CAPTURE, capture) });
+    transport.emit({ type: 'open', id: 'v', port: PORT_MEDIA_DATA });
+    await flush();
+    transport.emit({ type: 'videoStats', framesSent: 5, framesDropped: 0 });
+    expect(session.getSnapshot().state).toBe('streaming');
+
+    transport.emit({ type: 'close', id: 'v', port: PORT_MEDIA_DATA });
+    expect(transport.closed).toEqual([]);
+    transport.emit({ type: 'close', id: 'm', port: PORT_MEDIA_CONTROL });
+    expect(transport.closed.sort()).toEqual(['a', 'b']);
     await session.stop();
   });
 

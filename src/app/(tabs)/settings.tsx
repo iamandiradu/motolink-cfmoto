@@ -1,4 +1,5 @@
 import { SupportCards } from '../../support/SupportCards';
+import { LabCard } from '../../lab/LabCard';
 import { useState } from 'react';
 import { StyleSheet, Text, TextInput } from 'react-native';
 
@@ -49,6 +50,7 @@ export default function SettingsScreen() {
 
   return (
     <Screen>
+      <LabCard />
       <Card title={t('settings.language')}>
         <Choice value={settings.language} onChange={(language) => saveSettings({ language })} options={languageOptions} />
       </Card>

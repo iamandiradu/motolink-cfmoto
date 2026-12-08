@@ -4,7 +4,7 @@
  */
 import { AppState, Platform } from 'react-native';
 
-import { MotoLink, NativeButtonEvent } from '../../modules/moto-link';
+import { MotoLink, NativeButtonEvent, NativeDashCard, NativeLabStats } from '../../modules/moto-link';
 import { Gesture, GestureDetector } from '../buttons/gestures';
 import { DashAction, resolveAction } from '../buttons/mapping';
 import { DashPage, DashState, DashTheme, THEMES, dashReducer, setTheme, showPage, tapItem } from '../dash/controller';
@@ -14,11 +14,13 @@ import { AlertTracker, ComfortSettings, EMPTY_FUEL, pickStripAlert, refuel, them
 import { watchBattery } from '../comfort/battery';
 import { say } from '../comfort/speech';
 import { PhoneSensorSource } from '../metrics/phoneSensors';
+import { probeCard, probeReport, sameCard } from '../lab/probe';
+import { feedNavigation, getNavigationState, navigationDisplay, subscribeNavigation } from '../navigation/session';
 import { MirrorView, PresetId, toNativeView, updatePreset } from '../mirror/presets';
 import { NativeStrip, StripEdge, buildStrip, sameStrip } from '../mirror/strip';
 import { TripComputer } from '../metrics/trip';
 import { DEFAULT_IDENTITY } from '../protocol/control';
-import { feedSample } from '../rides';
+import { feedSample, isRecording, subscribeRides } from '../rides';
 import { LinkSession, LinkState } from '../protocol/session';
 import { bootstrapSpotify, musicCommand, setMusicPageVisible } from '../spotify/session';
 import {
@@ -33,8 +35,9 @@ import {
 } from '../bikes';
 import { loadCustomProfiles, loadLearnedBike, saveCustomProfile, saveLearnedBike } from '../bikes/storage';
 import { bikeConnected, onBluetoothChange } from './autoStart';
+import { wantsBackgroundGps } from './backgroundGps';
 import { activityState, shouldShowActivity } from './liveActivity';
-import { appendLog, getState, loadPersisted, saveSettings, setState } from './store';
+import { LabSettings, appendLog, getState, loadPersisted, saveSettings, setState } from './store';
 
 let session: LinkSession | null = null;
 let previousLinkState: LinkState = 'idle';
@@ -43,6 +46,8 @@ let logSubscription: { remove(): void } | null = null;
 let mirrorSubscription: { remove(): void } | null = null;
 let routeSubscription: { remove(): void } | null = null;
 let appStateSubscription: { remove(): void } | null = null;
+let ridesUnsubscribe: (() => void) | null = null;
+let navUnsubscribe: (() => void) | null = null;
 
 const trip = new TripComputer();
 const phoneSensors = new PhoneSensorSource();
@@ -120,7 +125,9 @@ export async function startMetrics(): Promise<void> {
         runComfort();
         // Does nothing unless the rider pressed Record.
         feedSample(sample);
+        feedNavigation(sample, getState().settings.units === 'imperial');
         syncLiveActivity();
+        syncLab();
       },
       (motion) => {
         // Motion arrives ten times a second; only publish when the lean actually moved.
@@ -246,6 +253,7 @@ async function connectAsync(): Promise<void> {
       onChange: (link) => {
         setState({ link });
         syncLiveActivity();
+        syncBackgroundGps();
         // Remember what this dash reports, so the next ride starts from facts.
         const before = getState().learnedBike;
         const learned = learnFromSnapshot(before, {
@@ -281,6 +289,7 @@ export async function disconnect(): Promise<void> {
   previousLinkState = 'idle';
   setState({ link: { ...getState().link, state: 'idle' } });
   syncLiveActivity();
+  syncBackgroundGps();
 }
 
 let lastStrip: NativeStrip | null = null;
@@ -291,7 +300,9 @@ let lastStrip: NativeStrip | null = null;
  */
 function syncMirrorStrip(): void {
   const state = getState();
-  const strip = buildStrip({
+  const lab = state.settings.lab;
+  const nav = lab.navigation && lab.turnCard ? navigationDisplay(state.settings.units === 'imperial') : null;
+  const built = buildStrip({
     edge: state.settings.mirrorStrip,
     speedKmh: state.metrics.speedKmh,
     tripKm: state.metrics.tripKm,
@@ -300,6 +311,9 @@ function syncMirrorStrip(): void {
     trackTitle: state.spotify.playback?.isPlaying ? state.spotify.playback.title : null,
     alert: state.alert ? { short: state.alert.short, urgent: state.alert.severity === 'urgent' } : null,
   });
+  // While navigating with the turn card, the strip carries the turn: the
+  // extension draws these texts large when the locked screen goes quiet.
+  const strip = nav ? { ...built, left: nav.strip.left, center: nav.strip.center, right: nav.strip.right } : built;
   if (sameStrip(lastStrip, strip)) return;
   lastStrip = strip;
   // Not on Android yet: the strip and the lock-screen activity are iOS features so far.
@@ -352,7 +366,7 @@ function runComfort(): void {
     now: Date.now(),
   });
   for (const event of events) {
-    if (event.speak && comfort.voice) say(event.alert.spoken);
+    if (event.speak && comfort.voice && (event.alert.id !== 'battery' || comfort.batteryVoice)) say(event.alert.spoken);
   }
   const top = pickStripAlert(alertTracker.active);
   if ((top?.id ?? null) !== (state.alert?.id ?? null) || top?.severity !== state.alert?.severity) {
@@ -392,6 +406,94 @@ export function markRefuelled(): void {
 
 export function testVoice(): void {
   say(t('comfort.voiceSample'), { enabled: true });
+}
+
+let lastCard: NativeDashCard | null = null;
+let lastMirrorLab: boolean | null = null;
+let labTimer: ReturnType<typeof setInterval> | null = null;
+let lastLabStats: NativeLabStats | null = null;
+let lastLabReportAt = 0;
+/** The probe logs what the encoder did this often. */
+const LAB_REPORT_MS = 10_000;
+
+/**
+ * Lab: picks what the dash shows when an experiment is on, tells the
+ * broadcast extension whether to fill a quiet (locked) screen with a card,
+ * and writes the probe report. Cheap: native calls go out only on change.
+ */
+export function syncLab(): void {
+  if (Platform.OS !== 'ios') return;
+  const state = getState();
+  const lab = state.settings.lab;
+  const nav = lab.navigation && lab.turnCard ? navigationDisplay(state.settings.units === 'imperial') : null;
+
+  let card: NativeDashCard | null = null;
+  if (nav) {
+    card = { ...nav.card, probe: lab.probe };
+  } else if (lab.probe) {
+    card = probeCard({
+      speedKmh: state.metrics.speedKmh,
+      imperial: state.settings.units === 'imperial',
+      now: new Date(),
+      title: t('lab.probeCardTitle'),
+    });
+  }
+  if (!sameCard(card, lastCard)) {
+    lastCard = card;
+    MotoLink.setDashCard(card);
+  }
+
+  const fill = lab.probe || nav !== null;
+  if (fill !== lastMirrorLab) {
+    lastMirrorLab = fill;
+    MotoLink.setMirrorLab(fill);
+  }
+  syncMirrorStrip();
+
+  // The JavaScript clock on the card only moves while something calls this.
+  if (lab.probe && !labTimer) {
+    labTimer = setInterval(syncLab, 1000);
+  } else if (!lab.probe && labTimer) {
+    clearInterval(labTimer);
+    labTimer = null;
+  }
+  if (lab.probe) reportProbe();
+}
+
+function reportProbe(): void {
+  const now = Date.now();
+  if (now - lastLabReportAt < LAB_REPORT_MS) return;
+  lastLabReportAt = now;
+  const stats = MotoLink.getLabStats();
+  const line = probeReport(lastLabStats, stats, AppState.currentState ?? "unknown");
+  lastLabStats = stats;
+  appendLog(line);
+  setState({ labStatus: `${new Date(now).toLocaleTimeString()} · ${line}` });
+}
+
+/** Switches one experiment on or off. */
+export function changeLab(patch: Partial<LabSettings>): void {
+  saveSettings({ lab: { ...getState().settings.lab, ...patch } });
+  if (patch.probe) {
+    lastLabStats = null;
+    lastLabReportAt = 0;
+  }
+  syncLab();
+}
+
+let backgroundGps: boolean | null = null;
+
+/**
+ * Lets GPS run on while the phone is locked or Waze is in front, but only
+ * during a ride. Sends only when the answer changes.
+ */
+function syncBackgroundGps(): void {
+  if (Platform.OS !== 'ios') return;
+  const state = getState();
+  const wanted = wantsBackgroundGps({ linkState: state.link.state, mirroring: state.mirroring, recording: isRecording() || getNavigationState().phase === 'navigating' });
+  if (wanted === backgroundGps) return;
+  backgroundGps = wanted;
+  void MotoLink.setBackgroundLocation(wanted).catch((error) => appendLog(`background GPS: ${String(error)}`));
 }
 
 let activityShown = false;
@@ -469,6 +571,8 @@ export async function bootstrap(): Promise<void> {
     if (event.active) mirroringExpected = true;
     runComfort();
     syncLiveActivity();
+    syncBackgroundGps();
+    syncLab();
     appendLog(event.active ? 'screen mirroring started' : 'screen mirroring stopped');
   });
   setState({ mirroring: MotoLink.isMirroring(), bluetoothOutputs: MotoLink.getBluetoothOutputs() });
@@ -491,7 +595,15 @@ export async function bootstrap(): Promise<void> {
     setState({ battery });
     runComfort();
   });
-  void startMetrics();
+  navUnsubscribe?.();
+  navUnsubscribe = subscribeNavigation(() => {
+    syncLab();
+    syncBackgroundGps();
+  });
+  ridesUnsubscribe?.();
+  ridesUnsubscribe = subscribeRides(syncBackgroundGps);
+  void startMetrics().then(syncBackgroundGps);
+  syncLab();
   void loadBikeKnowledge();
   const { bike, settings } = getState();
   if (bike && settings.autoConnect) connect();

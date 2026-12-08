@@ -25,6 +25,8 @@ export interface ComfortSettings {
   kmSinceRefuel: number;
   /** Warn when the phone battery is at or below this, percent. null: off. */
   lowBatteryPercent: number | null;
+  /** Speak the low-battery warning (when voice is on). */
+  batteryVoice: boolean;
   /** Speak alerts through the phone audio (helmet headset). */
   voice: boolean;
   /** Pick the dash theme by daylight. */
@@ -38,7 +40,8 @@ export const DEFAULT_COMFORT_SETTINGS: ComfortSettings = {
   speedWarningKmh: null,
   fuelRangeKm: null,
   kmSinceRefuel: 0,
-  lowBatteryPercent: 20,
+  lowBatteryPercent: 30,
+  batteryVoice: true,
   voice: true,
   autoTheme: false,
   dayTheme: 'day',
@@ -59,12 +62,16 @@ export function normalizeComfortSettings(raw: unknown): ComfortSettings {
     speedWarningKmh: positiveOrNull(r.speedWarningKmh, d.speedWarningKmh),
     fuelRangeKm: positiveOrNull(r.fuelRangeKm, d.fuelRangeKm),
     kmSinceRefuel: num(r.kmSinceRefuel) && r.kmSinceRefuel >= 0 ? r.kmSinceRefuel : d.kmSinceRefuel,
+    // 20 was the old default and the only value the settings screen could set: move it to 30.
     lowBatteryPercent:
       r.lowBatteryPercent === null
         ? null
-        : num(r.lowBatteryPercent) && r.lowBatteryPercent > 0 && r.lowBatteryPercent < 100
-          ? r.lowBatteryPercent
-          : d.lowBatteryPercent,
+        : r.lowBatteryPercent === 20
+          ? d.lowBatteryPercent
+          : num(r.lowBatteryPercent) && r.lowBatteryPercent > 0 && r.lowBatteryPercent < 100
+            ? r.lowBatteryPercent
+            : d.lowBatteryPercent,
+    batteryVoice: typeof r.batteryVoice === 'boolean' ? r.batteryVoice : d.batteryVoice,
     voice: typeof r.voice === 'boolean' ? r.voice : d.voice,
     autoTheme: typeof r.autoTheme === 'boolean' ? r.autoTheme : d.autoTheme,
     dayTheme: typeof r.dayTheme === 'string' ? r.dayTheme : d.dayTheme,
@@ -122,7 +129,8 @@ export const SPEED_ON_MARGIN_KMH = 3;
 export const SPEED_OFF_MARGIN_KMH = 2;
 /** Battery alert clears this many points above the threshold (or when charging). */
 export const BATTERY_CLEAR_MARGIN = 2;
-export const BATTERY_URGENT_PERCENT = 10;
+/** Battery alert turns urgent (red) below this, percent. */
+export const BATTERY_URGENT_BELOW_PERCENT = 20;
 /** No fix for this long counts as GPS lost. */
 export const GPS_STALE_MS = 10_000;
 /** Moving at least this fast counts as riding. */
@@ -192,7 +200,7 @@ export function evaluateAlerts(input: AlertInput): ComfortAlert[] {
     const pct = Math.round(Math.max(0, Math.min(1, input.batteryLevel)) * 100);
     const threshold = was.has('battery') ? lowAt + BATTERY_CLEAR_MARGIN : lowAt;
     if (pct <= threshold) {
-      const urgent = pct <= BATTERY_URGENT_PERCENT;
+      const urgent = pct < BATTERY_URGENT_BELOW_PERCENT;
       alerts.push({
         id: 'battery',
         severity: urgent ? 'urgent' : 'warn',
@@ -283,7 +291,7 @@ export function pickStripAlert(alerts: readonly ComfortAlert[]): ComfortAlert | 
 export interface AlertEvent {
   type: 'raised' | 'cleared';
   alert: ComfortAlert;
-  /** Raised again at a higher severity (fuel warn to urgent, battery to 10 %). */
+  /** Raised again at a higher severity (fuel warn to urgent, battery below 20 %). */
   escalated: boolean;
   /** Say alert.spoken now: voice is on and the cooldown has passed. */
   speak: boolean;

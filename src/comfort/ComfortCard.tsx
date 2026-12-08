@@ -86,8 +86,18 @@ export function ComfortCard({ settings, onChange, imperial, themes, onRefuel, on
         <Choice
           value={settings.lowBatteryPercent === null ? 'off' : 'on'}
           options={onOff}
-          onChange={(v) => onChange({ lowBatteryPercent: v === 'on' ? 20 : null })}
+          onChange={(v) => onChange({ lowBatteryPercent: v === 'on' ? 30 : null })}
         />
+        {settings.lowBatteryPercent !== null ? (
+          <>
+            <Label>{t('comfort.batteryVoice')}</Label>
+            <Choice
+              value={settings.batteryVoice ? 'on' : 'off'}
+              options={onOff}
+              onChange={(v) => onChange({ batteryVoice: v === 'on' })}
+            />
+          </>
+        ) : null}
       </Card>
 
       <Card title={t('comfort.voiceTitle')}>

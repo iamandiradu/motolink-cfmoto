@@ -56,6 +56,28 @@ export interface Settings {
   dashHostOverride: string;
   /** Ids of explanation cards the rider has closed. */
   dismissedHints: string[];
+  /** Experiments, switched from the Lab card in Settings. */
+  lab: LabSettings;
+}
+
+export interface LabSettings {
+  /** Lock-screen probe: the dash shows a drawn test card with live counters, and the log gets a report every 10 s. */
+  probe: boolean;
+  /** MotoLink's own route and turns (MapKit), with voice prompts. */
+  navigation: boolean;
+  /** While navigating, the dash shows a drawn turn card instead of the ride pages. */
+  turnCard: boolean;
+}
+
+export const DEFAULT_LAB: LabSettings = { probe: false, navigation: false, turnCard: false };
+
+function normalizeLab(value: unknown): LabSettings {
+  const source = value && typeof value === 'object' ? (value as Partial<LabSettings>) : {};
+  return {
+    probe: source.probe === true,
+    navigation: source.navigation === true,
+    turnCard: source.turnCard === true,
+  };
 }
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -79,6 +101,7 @@ export const DEFAULT_SETTINGS: Settings = {
   comfort: DEFAULT_COMFORT_SETTINGS,
   dashHostOverride: '',
   dismissedHints: [],
+  lab: DEFAULT_LAB,
 };
 
 export interface AppState {
@@ -106,6 +129,8 @@ export interface AppState {
   /** The most important warning right now (speed, fuel, battery, lost link), if any. */
   alert: ComfortAlert | null;
   battery: { level: number | null; charging: boolean };
+  /** Latest lock-screen probe report line, shown in the Lab card. */
+  labStatus: string | null;
 }
 
 const IDLE_LINK: SessionSnapshot = {
@@ -136,6 +161,7 @@ let state: AppState = {
   testPattern: false,
   alert: null,
   battery: { level: null, charging: false },
+  labStatus: null,
 };
 
 const listeners = new Set<() => void>();
@@ -191,6 +217,7 @@ function mergeSettings(stored: unknown): Settings {
     mirrorPreset: isPresetId(source.mirrorPreset) ? source.mirrorPreset : 'general',
     dismissedHints: Array.isArray(source.dismissedHints) ? source.dismissedHints : [],
     comfort: normalizeComfortSettings(source.comfort),
+    lab: normalizeLab(source.lab),
     dashTheme: THEMES.includes(source.dashTheme as DashTheme) ? (source.dashTheme as DashTheme) : DEFAULT_SETTINGS.dashTheme,
     language: isLanguageSetting(source.language) ? source.language : DEFAULT_SETTINGS.language,
   };

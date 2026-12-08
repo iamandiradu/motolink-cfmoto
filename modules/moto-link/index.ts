@@ -9,6 +9,44 @@ export type NativeButtonEvent =
   | { type: 'volume'; delta: number }
   | { type: 'key'; key: 'playPause' | 'next' | 'previous' };
 
+/** One GPS fix from the native ride location manager (iOS). Units: metres, m/s, degrees. */
+export type NativeLocationFix = {
+  timestamp: number;
+  latitude: number;
+  longitude: number;
+  accuracy: number;
+  speed?: number;
+  course?: number;
+  altitude?: number;
+};
+
+export type NativePlace = { name: string; address: string; latitude: number; longitude: number };
+
+/** A drawn dash card. angle: degrees, 0 straight on, negative left. accent: 0xRRGGBB. */
+export type NativeDashCard = {
+  arrow: 'turn' | 'uturnLeft' | 'uturnRight' | 'arrive' | null;
+  angle: number;
+  big: string;
+  line1: string;
+  line2: string;
+  footer: string;
+  accent: number;
+  /** Red frame and live encoder counters in the footer. */
+  probe: boolean;
+};
+
+export type NativeLabStats = {
+  background: boolean;
+  cardFrames: number;
+  submitted: number;
+  encoded: number;
+  failed: number;
+  rebuilt: number;
+  lastError: number;
+  mirrorFrames: number;
+  framesSent: number;
+};
+
 type MotoLinkEvents = {
   onConnectionOpen: (event: { id: string; port: number }) => void;
   onConnectionData: (event: { id: string; port: number; data: string }) => void;
@@ -18,6 +56,7 @@ type MotoLinkEvents = {
   onLog: (event: { message: string }) => void;
   onMirrorState: (event: { active: boolean }) => void;
   onAudioRoute: (event: { outputs: string[] }) => void;
+  onLocation: (event: NativeLocationFix) => void;
 };
 
 declare class MotoLinkNativeModule extends NativeModule<MotoLinkEvents> {
@@ -43,6 +82,21 @@ declare class MotoLinkNativeModule extends NativeModule<MotoLinkEvents> {
   stopButtonCapture(): Promise<void>;
   reannounceButtons(): Promise<void>;
   isMirroring(): boolean;
+  /** iOS only. Places matching the text, nearest the given point first. */
+  searchPlaces(query: string, lat: number | null, lon: number | null): Promise<NativePlace[]>;
+  /** iOS only. Driving route by MapKit; parse with parseRoute in src/navigation/engine. */
+  planRoute(fromLat: number, fromLon: number, toLat: number, toLon: number): Promise<unknown>;
+  /** iOS only. Replaces the dash pages with a drawn card; null goes back. */
+  setDashCard(card: NativeDashCard | null): void;
+  /** iOS only. The broadcast extension draws a card from the strip texts when the screen goes quiet. */
+  setMirrorLab(fillWhenQuiet: boolean): void;
+  /** iOS only. Counters for the lock-screen probe report. */
+  getLabStats(): NativeLabStats;
+  /** iOS only. GPS fixes arrive as onLocation; permission must already be granted. */
+  startLocation(): Promise<void>;
+  stopLocation(): Promise<void>;
+  /** iOS only. Keeps GPS fixes coming while the phone is locked or another app is in front. */
+  setBackgroundLocation(enabled: boolean): Promise<void>;
   /** Info strip beside the mirrored picture. Colours are 0xRRGGBB. */
   setMirrorStrip(strip: {
     enabled: boolean;
