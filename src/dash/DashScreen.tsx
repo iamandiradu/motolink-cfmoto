@@ -380,6 +380,21 @@ function TestPattern() {
   );
 }
 
+/** Low phone battery: a small battery glyph and percent in the top-right corner. */
+function BatteryBadge({ level, urgent, palette }: { level: number | null; urgent: boolean; palette: Palette }) {
+  const pct = level === null ? null : Math.round(Math.max(0, Math.min(1, level)) * 100);
+  const color = urgent ? palette.warn : palette.text;
+  return (
+    <View pointerEvents="none" style={[styles.batteryBadge, { backgroundColor: palette.panel }]}>
+      {pct !== null ? <Text style={[styles.batteryText, { color }]}>{pct}%</Text> : null}
+      <View style={[styles.batteryBody, { borderColor: color }]}>
+        <View style={[styles.batteryFill, { backgroundColor: palette.warn, width: `${Math.max(8, pct ?? 0)}%` }]} />
+      </View>
+      <View style={[styles.batteryNub, { backgroundColor: color }]} />
+    </View>
+  );
+}
+
 export function DashScreen() {
   // Subscribes the tab row to language changes.
   useT();
@@ -389,9 +404,13 @@ export function DashScreen() {
   const palette = PALETTES[dash.theme];
   const Page = PAGE_COMPONENTS[dash.page];
   const alert = useAppState((s) => s.alert);
+  const batteryLevel = useAppState((s) => s.battery.level);
+  // Low phone battery sits in a corner like the phone's own status bar icon;
+  // every other warning takes the full-width bar.
+  const batteryBadge = alert?.id === 'battery';
   // Urgent warnings blink the frame once a second; the text itself stays put.
   const [blink, setBlink] = useState(true);
-  const flashing = alert?.dashFlash === true;
+  const flashing = alert?.dashFlash === true && !batteryBadge;
   useEffect(() => {
     if (!flashing) return;
     const timer = setInterval(() => setBlink((on) => !on), 500);
@@ -418,7 +437,9 @@ export function DashScreen() {
       <View style={styles.body}>
         <Page metrics={metrics} dash={dash} palette={palette} />
       </View>
-      {alert ? (
+      {alert && batteryBadge ? (
+        <BatteryBadge level={batteryLevel} urgent={alert.severity === 'urgent'} palette={palette} />
+      ) : alert ? (
         <>
           <View style={[styles.alertBar, { backgroundColor: alert.severity === 'urgent' ? palette.warn : palette.panel }]}>
             <Text
@@ -440,6 +461,21 @@ const styles = StyleSheet.create({
   screen: { flex: 1, paddingHorizontal: 20, paddingTop: 10, paddingBottom: 14 },
   alertBar: { position: 'absolute', left: 0, right: 0, bottom: 0, height: 56, alignItems: 'center', justifyContent: 'center' },
   alertText: { fontSize: 34, fontWeight: '800', letterSpacing: 1 },
+  batteryBadge: {
+    position: 'absolute',
+    top: 8,
+    right: 12,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    borderRadius: 8,
+  },
+  batteryText: { fontSize: 18, fontWeight: '700', fontVariant: ['tabular-nums'] },
+  batteryBody: { width: 34, height: 17, borderWidth: 2, borderRadius: 4, padding: 1.5 },
+  batteryFill: { height: '100%', borderRadius: 1.5 },
+  batteryNub: { width: 2.5, height: 7, marginLeft: -4, borderTopRightRadius: 1.5, borderBottomRightRadius: 1.5 },
   alertFrame: { position: 'absolute', top: 0, right: 0, bottom: 0, left: 0, borderWidth: 10 },
   testScreen: { flex: 1, backgroundColor: '#000' },
   testBars: { flex: 1, flexDirection: 'row' },
