@@ -371,6 +371,7 @@ export class LinkSession {
       case 'close':
         this.connections.delete(event.id);
         this.log(`closed :${event.port}`);
+        this.dropIfVideoGone(event.port);
         this.wake?.();
         break;
       case 'videoStats':
@@ -422,6 +423,22 @@ export class LinkSession {
         for (const c of [...this.connections.values()]) this.transport.closeConnection(c.id);
       }, 5000);
     }
+  }
+
+  /**
+   * The dash closed its last video channel but left the control socket open,
+   * as it does when the bike powers down. Without video the link is dead, so
+   * drop it now instead of waiting for the stall watchdog.
+   */
+  private dropIfVideoGone(port: number): void {
+    if (port !== PORT_MEDIA_CONTROL && port !== PORT_MEDIA_DATA) return;
+    if (this.snapshot.state !== 'streaming' && this.snapshot.state !== 'negotiated') return;
+    for (const c of this.connections.values()) {
+      if (c.port === PORT_MEDIA_CONTROL || c.port === PORT_MEDIA_DATA) return;
+    }
+    if (this.connections.size === 0) return;
+    this.log('dash closed its video channels, reconnecting');
+    for (const c of [...this.connections.values()]) this.transport.closeConnection(c.id);
   }
 
   /**
