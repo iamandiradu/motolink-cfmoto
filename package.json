@@ -40,6 +40,7 @@
     "start": "expo start",
     "ios": "expo run:ios",
     "prebuild": "expo prebuild --platform ios",
+    "phone:install": "bash scripts/phone-install.sh",
     "test": "jest",
     "typecheck": "tsc --noEmit",
     "test:dash-sim": "node tools/dash-sim/test.mjs"
